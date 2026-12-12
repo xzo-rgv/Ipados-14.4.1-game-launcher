@@ -1,0 +1,185 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Write source
+        run: |
+          cat > main.m <<'EOF'
+          #import <UIKit/UIKit.h>
+
+          static UIColor *RGB(int x) {
+              return [UIColor colorWithRed:((x>>16)&255)/255.0 green:((x>>8)&255)/255.0 blue:(x&255)/255.0 alpha:1];
+          }
+          static UIFont *Round(CGFloat s) {
+              UIFont *f = [UIFont systemFontOfSize:s weight:UIFontWeightHeavy];
+              UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+              return d ? [UIFont fontWithDescriptor:d size:s] : f;
+          }
+
+          @interface Tile : UICollectionViewCell
+          @property UILabel *letter, *name;
+          @end
+          @implementation Tile
+          - (instancetype)initWithFrame:(CGRect)f {
+              if ((self = [super initWithFrame:f])) {
+                  self.contentView.layer.cornerRadius = 24;
+                  _letter = [[UILabel alloc] initWithFrame:CGRectMake(0, 10, 180, 140)];
+                  _letter.font = Round(80);
+                  _name = [[UILabel alloc] initWithFrame:CGRectMake(12, 154, 156, 30)];
+                  _name.font = Round(18);
+                  for (UILabel *l in @[_letter, _name]) {
+                      l.textAlignment = NSTextAlignmentCenter;
+                      l.textColor = RGB(0x1E1B3A);
+                      [self.contentView addSubview:l];
+                  }
+              }
+              return self;
+          }
+          - (void)setHighlighted:(BOOL)h {
+              [super setHighlighted:h];
+              [UIView animateWithDuration:0.15 animations:^{
+                  self.transform = h ? CGAffineTransformMakeScale(0.94, 0.94) : CGAffineTransformIdentity;
+              }];
+          }
+          @end
+
+          @interface Shelf : UICollectionViewController
+          @property NSMutableArray *games;
+          @end
+          @implementation Shelf
+          - (void)viewDidLoad {
+              [super viewDidLoad];
+              self.title = @"My games";
+              self.collectionView.backgroundColor = RGB(0x1E1B3A);
+              [self.collectionView registerClass:Tile.class forCellWithReuseIdentifier:@"t"];
+              self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Add game"
+                  style:UIBarButtonItemStylePlain target:self action:@selector(add)];
+              NSArray *saved = [NSUserDefaults.standardUserDefaults arrayForKey:@"games"];
+              self.games = [(saved ?: @[@{@"n": @"Minecraft", @"u": @"minecraft://"},
+                                        @{@"n": @"Roblox", @"u": @"roblox://"},
+                                        @{@"n": @"Steam Link", @"u": @"steamlink://"}]) mutableCopy];
+          }
+          - (void)save {
+              [NSUserDefaults.standardUserDefaults setObject:self.games forKey:@"games"];
+              [self.collectionView reloadData];
+          }
+          - (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)s {
+              return self.games.count;
+          }
+          - (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)p {
+              Tile *t = [cv dequeueReusableCellWithReuseIdentifier:@"t" forIndexPath:p];
+              NSString *n = self.games[p.item][@"n"];
+              int colors[] = {0xFF6B4A, 0x2FD4C4, 0xFFC93C, 0x9BD45B};
+              t.contentView.backgroundColor = RGB(colors[p.item % 4]);
+              t.letter.text = [n substringWithRange:[n rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
+              t.name.text = n;
+              return t;
+          }
+          - (void)collectionView:(UICollectionView *)cv didSelectItemAtIndexPath:(NSIndexPath *)p {
+              NSURL *url = [NSURL URLWithString:self.games[p.item][@"u"]];
+              [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL ok) {
+                  if (ok) return;
+                  UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Couldn’t open"
+                      message:@"Check that the game is installed and its URL scheme is right."
+                      preferredStyle:UIAlertControllerStyleAlert];
+                  [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                  [self presentViewController:a animated:YES completion:nil];
+              }];
+          }
+          - (UIContextMenuConfiguration *)collectionView:(UICollectionView *)cv
+              contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)p point:(CGPoint)pt {
+              return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+                  actionProvider:^UIMenu *(NSArray *s) {
+                  UIAction *del = [UIAction actionWithTitle:@"Remove game" image:nil identifier:nil
+                      handler:^(UIAction *x) { [self.games removeObjectAtIndex:p.item]; [self save]; }];
+                  del.attributes = UIMenuElementAttributesDestructive;
+                  return [UIMenu menuWithTitle:@"" children:@[del]];
+              }];
+          }
+          - (void)add {
+              UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Add game"
+                  message:@"Enter a name and URL scheme, like minecraft://" preferredStyle:UIAlertControllerStyleAlert];
+              [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"Name"; }];
+              [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+                  f.placeholder = @"URL scheme";
+                  f.keyboardType = UIKeyboardTypeURL;
+                  f.autocapitalizationType = UITextAutocapitalizationTypeNone;
+                  f.autocorrectionType = UITextAutocorrectionTypeNo;
+              }];
+              [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+              __weak UIAlertController *w = a;
+              [a addAction:[UIAlertAction actionWithTitle:@"Add" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                  NSCharacterSet *ws = NSCharacterSet.whitespaceCharacterSet;
+                  NSString *n = [w.textFields[0].text stringByTrimmingCharactersInSet:ws];
+                  NSString *u = [w.textFields[1].text stringByTrimmingCharactersInSet:ws];
+                  if (!n.length || !u.length) return;
+                  if (![u containsString:@":"]) u = [u stringByAppendingString:@"://"];
+                  if (![NSURL URLWithString:u]) return;
+                  [self.games addObject:@{@"n": n, @"u": u}];
+                  [self save];
+              }]];
+              [self presentViewController:a animated:YES completion:nil];
+          }
+          @end
+
+          @interface App : UIResponder <UIApplicationDelegate>
+          @property (strong, nonatomic) UIWindow *window;
+          @end
+          @implementation App
+          - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o {
+              UICollectionViewFlowLayout *l = [UICollectionViewFlowLayout new];
+              l.itemSize = CGSizeMake(180, 200);
+              l.minimumLineSpacing = l.minimumInteritemSpacing = 24;
+              l.sectionInset = UIEdgeInsetsMake(24, 24, 24, 24);
+              UINavigationController *nav = [[UINavigationController alloc]
+                  initWithRootViewController:[[Shelf alloc] initWithCollectionViewLayout:l]];
+              nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+              nav.navigationBar.tintColor = RGB(0xFFC93C);
+              nav.navigationBar.prefersLargeTitles = YES;
+              nav.navigationBar.largeTitleTextAttributes = @{NSFontAttributeName: Round(34)};
+              self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+              self.window.rootViewController = nav;
+              [self.window makeKeyAndVisible];
+              return YES;
+          }
+          @end
+
+          int main(int argc, char *argv[]) {
+              @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class)); }
+          }
+          EOF
+          cat > Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>GameLauncher</string>
+          <key>CFBundleIdentifier</key><string>com.example.gamelauncher</string>
+          <key>CFBundleName</key><string>Games</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>1.0</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>MinimumOSVersion</key><string>14.0</string>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+          <key>UILaunchScreen</key><dict/>
+          <key>UISupportedInterfaceOrientations</key><array>
+          <string>UIInterfaceOrientationPortrait</string>
+          <string>UIInterfaceOrientationPortraitUpsideDown</string>
+          <string>UIInterfaceOrientationLandscapeLeft</string>
+          <string>UIInterfaceOrientationLandscapeRight</string>
+          </array>
+          </dict></plist>
+          EOF
+      - name: Compile and package
+        run: |
+          mkdir -p Payload/GameLauncher.app
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc main.m \
+            -framework UIKit -framework Foundation -o Payload/GameLauncher.app/GameLauncher
+          cp Info.plist Payload/GameLauncher.app/
+          zip -qr GameLauncher.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-IPA
+          path: GameLauncher.ipa
