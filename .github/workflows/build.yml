@@ -175,8 +175,7 @@ jobs:
       - name: Compile and package
         run: |
           mkdir -p Payload/GameLauncher.app
-          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc main.m \
-            -framework UIKit -framework Foundation -o Payload/GameLauncher.app/GameLauncher
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc main.m -framework UIKit -framework Foundation -framework CoreGraphics -o Payload/GameLauncher.app/GameLauncher
           cp Info.plist Payload/GameLauncher.app/
           zip -qr GameLauncher.ipa Payload
       - uses: actions/upload-artifact@v4
