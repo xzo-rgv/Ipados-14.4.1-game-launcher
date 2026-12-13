@@ -17,35 +17,47 @@ jobs:
           static id Workspace(void) {
               return ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
           }
-          static UIImage *AppIcon(NSString *bid) {
-              SEL s = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+          static UIImage *AppIcon(NSString *bid, NSURL *url) {
+              NSBundle *bundle = [NSBundle bundleWithURL:url];
+              NSArray *files = bundle.infoDictionary[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
+              UIImage *best = files.count ? [UIImage imageNamed:files.lastObject inBundle:bundle compatibleWithTraitCollection:nil] : nil;
+              SEL sel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
               UIImage *(*f)(id,SEL,id,int,CGFloat) = (void *)objc_msgSend;
-              return f(UIImage.class, s, bid, 12, UIScreen.mainScreen.scale) ?: f(UIImage.class, s, bid, 2, UIScreen.mainScreen.scale);
+              for (int k = 0; k < 2; k++) {
+                  UIImage *i = f(UIImage.class, sel, bid, k ? 2 : 11, 2);
+                  if (i.size.width * i.scale > best.size.width * best.scale) best = i;
+              }
+              return best ?: [UIImage new];
           }
 
           @interface Home : UIViewController
           @property NSArray<NSDictionary *> *games;
           @property NSMutableArray<UIButton *> *tiles;
           @property NSInteger idx;
-          @property CAGradientLayer *bg;
+          @property UIImageView *art;
+          @property CAGradientLayer *shade;
           @property UIScrollView *row;
-          @property UILabel *heading, *big, *source, *clock;
-          @property UIButton *play, *restore;
+          @property UILabel *heading, *big, *source, *status, *hint;
+          @property UIButton *play, *hide, *restore;
           @end
           @implementation Home
           - (BOOL)prefersStatusBarHidden { return YES; }
-          - (UILabel *)label:(CGFloat)s weight:(UIFontWeight)w {
+          - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+          - (UILabel *)label:(CGFloat)s weight:(UIFontWeight)w alpha:(CGFloat)a {
               UILabel *l = [UILabel new];
               l.font = [UIFont systemFontOfSize:s weight:w];
-              l.textColor = UIColor.whiteColor;
+              l.textColor = [UIColor colorWithWhite:1 alpha:a];
               [self.view addSubview:l];
               return l;
           }
-          - (UIButton *)pill:(NSString *)t action:(SEL)a {
-              UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-              [b setTitle:t forState:UIControlStateNormal];
+          - (UIButton *)button:(NSString *)title symbol:(NSString *)sym action:(SEL)a {
+              UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+              [b setTitle:title forState:UIControlStateNormal];
+              [b setImage:[UIImage systemImageNamed:sym] forState:UIControlStateNormal];
+              b.tintColor = UIColor.whiteColor;
               b.titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
-              b.layer.cornerRadius = 26;
+              b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
+              b.layer.cornerRadius = 28;
               [b addTarget:self action:a forControlEvents:UIControlEventTouchUpInside];
               [self.view addSubview:b];
               return b;
@@ -53,27 +65,36 @@ jobs:
           - (void)viewDidLoad {
               [super viewDidLoad];
               self.view.backgroundColor = RGB(0x05070F);
-              self.bg = [CAGradientLayer layer];
-              self.bg.colors = @[(__bridge id)RGB(0x1B3A8C).CGColor, (__bridge id)RGB(0x05070F).CGColor];
-              self.bg.startPoint = CGPointMake(0.9, 0);
-              self.bg.endPoint = CGPointMake(0.2, 0.9);
-              [self.view.layer addSublayer:self.bg];
-              self.heading = [self label:30 weight:UIFontWeightBold];
+              self.view.clipsToBounds = YES;
+              self.art = [UIImageView new];
+              self.art.contentMode = UIViewContentModeScaleAspectFill;
+              [self.view addSubview:self.art];
+              UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+              blur.frame = self.view.bounds;
+              blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+              [self.view addSubview:blur];
+              self.shade = [CAGradientLayer layer];
+              self.shade.colors = @[(__bridge id)UIColor.clearColor.CGColor, (__bridge id)[RGB(0x03040A) colorWithAlphaComponent:0.92].CGColor];
+              self.shade.locations = @[@0.25, @1];
+              [self.view.layer addSublayer:self.shade];
+              self.heading = [self label:32 weight:UIFontWeightBold alpha:1];
               self.heading.text = @"Games";
-              self.clock = [self label:24 weight:UIFontWeightLight];
-              self.clock.textAlignment = NSTextAlignmentRight;
-              self.big = [self label:42 weight:UIFontWeightHeavy];
-              self.source = [self label:17 weight:UIFontWeightMedium];
-              self.source.alpha = 0.65;
+              self.status = [self label:20 weight:UIFontWeightMedium alpha:0.85];
+              self.status.textAlignment = NSTextAlignmentRight;
+              self.source = [self label:15 weight:UIFontWeightBold alpha:0.65];
+              self.big = [self label:60 weight:UIFontWeightHeavy alpha:1];
+              self.big.adjustsFontSizeToFitWidth = YES;
+              self.hint = [self label:14 weight:UIFontWeightRegular alpha:0.45];
+              self.hint.text = @"Tap a tile to select  •  Tap it again to play";
               self.row = [UIScrollView new];
               self.row.showsHorizontalScrollIndicator = NO;
               self.row.clipsToBounds = NO;
               [self.view addSubview:self.row];
-              self.play = [self pill:@"Play" action:@selector(launch)];
+              self.play = [self button:@"  Play" symbol:@"play.fill" action:@selector(launch)];
               self.play.backgroundColor = UIColor.whiteColor;
-              [self.play setTitleColor:RGB(0x05070F) forState:UIControlStateNormal];
-              self.restore = [self pill:@"Show hidden" action:@selector(unhide)];
-              self.restore.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15];
+              self.play.tintColor = RGB(0x05070F);
+              self.hide = [self button:@"" symbol:@"eye.slash.fill" action:@selector(hideCurrent)];
+              self.restore = [self button:@"  Show hidden" symbol:@"arrow.counterclockwise" action:@selector(unhide)];
               self.tiles = [NSMutableArray new];
               [NSTimer scheduledTimerWithTimeInterval:10 repeats:YES block:^(NSTimer *t) { [self tick]; }];
               [self tick];
@@ -84,7 +105,9 @@ jobs:
           - (void)tick {
               NSDateFormatter *f = [NSDateFormatter new];
               f.timeStyle = NSDateFormatterShortStyle;
-              self.clock.text = [f stringFromDate:NSDate.date];
+              UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+              self.status.text = [NSString stringWithFormat:@"%.0f%%     %@",
+                  UIDevice.currentDevice.batteryLevel * 100, [f stringFromDate:NSDate.date]];
           }
           - (void)reload {
               NSArray *hidden = [NSUserDefaults.standardUserDefaults arrayForKey:@"hidden"] ?: @[];
@@ -99,7 +122,7 @@ jobs:
                   NSString *box = url.path.stringByDeletingLastPathComponent;
                   NSString *src = [fm fileExistsAtPath:[box stringByAppendingPathComponent:@"_TrollStore"]] ? @"Sideloaded with TrollStore"
                       : [fm fileExistsAtPath:[box stringByAppendingPathComponent:@"iTunesMetadata.plist"]] ? @"App Store" : @"Sideloaded";
-                  [found addObject:@{@"n": [app valueForKey:@"localizedName"] ?: bid, @"id": bid, @"s": src}];
+                  [found addObject:@{@"n": [app valueForKey:@"localizedName"] ?: bid, @"id": bid, @"s": src, @"icon": AppIcon(bid, url)}];
               }
               self.games = [found sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"n" ascending:YES
                   selector:@selector(localizedCaseInsensitiveCompare:)]]];
@@ -108,19 +131,19 @@ jobs:
               for (NSInteger i = 0; i < (NSInteger)self.games.count; i++) {
                   UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
                   b.tag = i;
-                  [b setImage:AppIcon(self.games[i][@"id"]) forState:UIControlStateNormal];
-                  b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentFill;
-                  b.contentVerticalAlignment = UIControlContentVerticalAlignmentFill;
-                  b.backgroundColor = RGB(0x1A2138);
-                  b.layer.cornerRadius = 24;
-                  b.imageView.layer.cornerRadius = 24;
-                  b.imageView.clipsToBounds = YES;
+                  b.layer.cornerRadius = 30;
                   b.layer.borderColor = UIColor.whiteColor.CGColor;
-                  b.layer.shadowColor = RGB(0x5B9BFF).CGColor;
-                  b.layer.shadowOffset = CGSizeZero;
-                  b.layer.shadowRadius = 22;
+                  b.layer.shadowColor = UIColor.blackColor.CGColor;
+                  b.layer.shadowOpacity = 0.6;
+                  b.layer.shadowRadius = 18;
+                  b.layer.shadowOffset = CGSizeMake(0, 10);
+                  UIImageView *iv = [[UIImageView alloc] initWithImage:self.games[i][@"icon"]];
+                  iv.tag = 1000000;
+                  iv.backgroundColor = RGB(0x1A2138);
+                  iv.contentMode = UIViewContentModeScaleAspectFill;
+                  iv.clipsToBounds = YES;
+                  [b addSubview:iv];
                   [b addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
-                  [b addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)]];
                   [self.row addSubview:b];
                   [self.tiles addObject:b];
               }
@@ -130,51 +153,65 @@ jobs:
           }
           - (void)paint {
               BOOL any = self.games.count > 0;
+              self.art.image = any ? self.games[self.idx][@"icon"] : nil;
               self.big.text = any ? self.games[self.idx][@"n"] : @"No games found";
-              self.source.text = any ? [self.games[self.idx][@"s"] stringByAppendingString:@"  •  Hold a tile to hide it"] : @"Install a game, or tap Show hidden";
+              self.source.text = any ? [self.games[self.idx][@"s"] uppercaseString] : @"INSTALL A GAME OR TAP SHOW HIDDEN";
               self.play.hidden = !any;
+              self.hide.hidden = !any;
           }
           - (void)viewDidLayoutSubviews {
               [super viewDidLayoutSubviews];
               CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
-              CGFloat top = self.view.safeAreaInsets.top + 28, m = 44;
-              self.bg.frame = self.view.bounds;
-              self.heading.frame = CGRectMake(m, top, 200, 40);
-              self.clock.frame = CGRectMake(w - m - 140, top, 140, 40);
-              self.row.frame = CGRectMake(0, top + 66, w, 210);
+              UIEdgeInsets safe = self.view.safeAreaInsets;
+              CGFloat top = safe.top + 28, m = 56;
+              self.art.frame = CGRectInset(self.view.bounds, -80, -80);
+              self.shade.frame = self.view.bounds;
+              self.heading.frame = CGRectMake(m, top, 220, 40);
+              self.status.frame = CGRectMake(w - m - 260, top, 260, 40);
+              self.row.frame = CGRectMake(0, top + 64, w, 220);
               CGFloat x = m;
               for (NSInteger i = 0; i < (NSInteger)self.tiles.count; i++) {
                   BOOL on = i == self.idx;
-                  CGFloat s = on ? 180 : 112;
+                  CGFloat s = on ? 188 : 108;
                   UIButton *b = self.tiles[i];
+                  UIView *iv = [b viewWithTag:1000000];
                   b.frame = CGRectMake(x, 14, s, s);
-                  b.layer.borderWidth = on ? 4 : 0;
-                  b.layer.shadowOpacity = on ? 0.9 : 0;
+                  iv.frame = CGRectInset(b.bounds, on ? 7 : 0, on ? 7 : 0);
+                  iv.layer.cornerRadius = 24;
+                  b.layer.borderWidth = on ? 3 : 0;
+                  b.alpha = on ? 1 : 0.75;
                   x += s + 18;
               }
-              self.row.contentSize = CGSizeMake(x + m, 210);
-              CGFloat y = MAX(top + 290, h - 210);
-              self.big.frame = CGRectMake(m, y, w - 2 * m, 52);
-              self.source.frame = CGRectMake(m, y + 54, w - 2 * m, 24);
-              self.play.frame = CGRectMake(m, y + 98, 220, 52);
-              self.restore.frame = CGRectMake(w - m - 160, y + 98, 160, 52);
+              self.row.contentSize = CGSizeMake(x + w - m - 200, 220);
+              CGFloat y = MAX(top + 300, h - safe.bottom - 220);
+              self.source.frame = CGRectMake(m, y, w - 2 * m, 22);
+              self.big.frame = CGRectMake(m, y + 26, w - 2 * m, 72);
+              self.play.frame = CGRectMake(m, y + 116, 230, 56);
+              self.hide.frame = CGRectMake(m + 246, y + 116, 56, 56);
+              self.restore.frame = CGRectMake(w - m - 200, y + 116, 200, 56);
+              self.hint.frame = CGRectMake(m, y + 184, w - 2 * m, 20);
           }
           - (void)tap:(UIButton *)b {
               if (b.tag == self.idx) { [self launch]; return; }
               self.idx = b.tag;
-              [self paint];
-              [UIView animateWithDuration:0.25 animations:^{ [self.view setNeedsLayout]; [self.view layoutIfNeeded]; }];
-              [self.row scrollRectToVisible:CGRectInset(b.frame, -44, 0) animated:YES];
+              [UIView transitionWithView:self.art duration:0.35 options:UIViewAnimationOptionTransitionCrossDissolve
+                  animations:^{ [self paint]; } completion:nil];
+              [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0
+                  options:UIViewAnimationOptionAllowUserInteraction animations:^{
+                  [self.view setNeedsLayout];
+                  [self.view layoutIfNeeded];
+                  self.row.contentOffset = CGPointMake(b.frame.origin.x - 56, 0);
+              } completion:nil];
           }
           - (void)launch {
               if (!self.games.count) return;
               BOOL (*f)(id,SEL,id) = (void *)objc_msgSend;
               f(Workspace(), NSSelectorFromString(@"openApplicationWithBundleID:"), self.games[self.idx][@"id"]);
           }
-          - (void)hold:(UILongPressGestureRecognizer *)g {
-              if (g.state != UIGestureRecognizerStateBegan) return;
+          - (void)hideCurrent {
+              if (!self.games.count) return;
               NSArray *hidden = [NSUserDefaults.standardUserDefaults arrayForKey:@"hidden"] ?: @[];
-              [NSUserDefaults.standardUserDefaults setObject:[hidden arrayByAddingObject:self.games[g.view.tag][@"id"]] forKey:@"hidden"];
+              [NSUserDefaults.standardUserDefaults setObject:[hidden arrayByAddingObject:self.games[self.idx][@"id"]] forKey:@"hidden"];
               [self reload];
           }
           - (void)unhide {
