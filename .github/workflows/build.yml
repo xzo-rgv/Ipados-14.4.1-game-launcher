@@ -9,6 +9,7 @@ jobs:
           cat > main.m <<'EOF'
           #import <UIKit/UIKit.h>
           #import <QuartzCore/QuartzCore.h>
+          #import <GameController/GameController.h>
           #import <objc/message.h>
 
           static UIColor *RGB(int x) {
@@ -85,7 +86,7 @@ jobs:
               self.big = [self label:60 weight:UIFontWeightHeavy alpha:1];
               self.big.adjustsFontSizeToFitWidth = YES;
               self.hint = [self label:14 weight:UIFontWeightRegular alpha:0.45];
-              self.hint.text = @"Tap a tile to select  •  Tap it again to play";
+              self.hint.text = @"Move: D-pad, stick or arrow keys   •   Play: A button or Return   •   Hide: X button or H";
               self.row = [UIScrollView new];
               self.row.showsHorizontalScrollIndicator = NO;
               self.row.clipsToBounds = NO;
@@ -203,6 +204,56 @@ jobs:
                   self.row.contentOffset = CGPointMake(b.frame.origin.x - 56, 0);
               } completion:nil];
           }
+          - (BOOL)canBecomeFirstResponder { return YES; }
+          - (void)viewDidAppear:(BOOL)animated {
+              [super viewDidAppear:animated];
+              [self becomeFirstResponder];
+              [self watchControllers];
+          }
+          - (NSArray<UIKeyCommand *> *)keyCommands {
+              NSMutableArray *list = [NSMutableArray new];
+              void (^add)(NSString *, SEL, NSString *) = ^(NSString *key, SEL act, NSString *title) {
+                  UIKeyCommand *c = [UIKeyCommand keyCommandWithInput:key modifierFlags:0 action:act];
+                  c.discoverabilityTitle = title.length ? title : nil;
+                  [list addObject:c];
+              };
+              add(UIKeyInputLeftArrow, @selector(goLeft), @"Previous game");
+              add(UIKeyInputRightArrow, @selector(goRight), @"Next game");
+              add(@"a", @selector(goLeft), @"");
+              add(@"d", @selector(goRight), @"");
+              add(@"\r", @selector(launch), @"Play");
+              add(@" ", @selector(launch), @"");
+              add(@"h", @selector(hideCurrent), @"Hide game");
+              return list;
+          }
+          - (void)goLeft { [self move:-1]; }
+          - (void)goRight { [self move:1]; }
+          - (void)move:(NSInteger)d {
+              NSInteger n = MAX(0, MIN((NSInteger)self.tiles.count - 1, self.idx + d));
+              if (self.tiles.count && n != self.idx) [self tap:self.tiles[n]];
+          }
+          - (void)watchControllers {
+              static dispatch_once_t once;
+              dispatch_once(&once, ^{
+                  [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification object:nil
+                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { [self attach:n.object]; }];
+              });
+              for (GCController *c in [GCController controllers]) [self attach:c];
+          }
+          - (void)attach:(GCController *)c {
+              GCExtendedGamepad *g = c.extendedGamepad;
+              if (!g) return;
+              void (^steer)(GCControllerDirectionPad *) = ^(GCControllerDirectionPad *p) {
+                  p.left.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self move:-1]; };
+                  p.right.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self move:1]; };
+              };
+              steer(g.dpad);
+              steer(g.leftThumbstick);
+              g.buttonA.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self launch]; };
+              g.buttonX.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self hideCurrent]; };
+              g.leftShoulder.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self move:-4]; };
+              g.rightShoulder.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL on) { if (on) [self move:4]; };
+          }
           - (void)launch {
               if (!self.games.count) return;
               BOOL (*f)(id,SEL,id) = (void *)objc_msgSend;
@@ -294,12 +345,7 @@ jobs:
       - name: Compile and package
         run: |
           mkdir -p Payload/GameLauncher.app
-          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc main.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o Payload/GameLauncher.app/GameLauncher
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc main.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework GameController -o Payload/GameLauncher.app/GameLauncher
           cp Info.plist Payload/GameLauncher.app/
           python3 icon.py
-          codesign -f -s - --entitlements ent.plist Payload/GameLauncher.app
-          zip -qr GameLauncher.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GameLauncher-IPA
-          path: GameLauncher.ipa
+          codesign -f -s - --entitlements ent.p
